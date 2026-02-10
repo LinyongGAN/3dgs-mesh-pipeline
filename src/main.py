@@ -56,12 +56,26 @@ def merge_pointclouds(pcd_list):
     return merged
 
 
+def poisson_reconstruction(pcd, depth=9, width=0, scale=1.1, linear_fit=True, density_quantile=0.075):
+    print("[I] Running Poisson surface reconstruction...")
+    mesh, densities = o3d.geometry.TriangleMesh.create_from_point_cloud_poisson(
+        pcd, depth=depth, width=width, scale=scale, linear_fit=linear_fit
+    )
+
+    densities = np.asarray(densities)
+    density_threshold = np.quantile(densities, density_quantile)
+    vertices_to_keep = densities > density_threshold
+    mesh = mesh.select_by_index(np.where(vertices_to_keep)[0])
+    mesh.compute_vertex_normals()
+    return mesh
+
+
 # -----------------------
 # Pipeline
 # -----------------------
 def run_pipeline(
-        data_folder=r"C:\Users\tamil\Downloads\wikki_temp\3dgs\Gaussian_splatting\data",
-        out_dir=r"C:\Users\tamil\Downloads\wikki_temp\3dgs\Gaussian_splatting\output",
+        data_folder=r"./data",
+        out_dir=r"./output",
         voxel_size=0.01):
 
     os.makedirs(out_dir, exist_ok=True)
@@ -71,33 +85,27 @@ def run_pipeline(
         raise RuntimeError(f"No PLY files found in {data_folder}")
     print(f"[I] Found {len(ply_files)} PLY files")
 
-    processed = [preprocess_ply(f, voxel_size=voxel_size) for f in ply_files]
-    merged = merge_pointclouds(processed)
-    center_and_scale(merged)
+    output_files = []
+    for ply_file in ply_files:
+        print(f"\n[I] Processing {os.path.basename(ply_file)}...")
+        
+        pcd = preprocess_ply(ply_file, voxel_size=voxel_size)
+        center_and_scale(pcd)
 
-    merged_path = os.path.join(out_dir, "merged_preprocessed.ply")
-    o3d.io.write_point_cloud(merged_path, merged)
-    print(f"[I] Saved merged point cloud -> {merged_path}")
+        base_name = os.path.splitext(os.path.basename(ply_file))[0]
+        preprocessed_path = os.path.join(out_dir, f"{base_name}_preprocessed.ply")
+        o3d.io.write_point_cloud(preprocessed_path, pcd)
+        print(f"[I] Saved preprocessed point cloud -> {preprocessed_path}")
 
-    # -----------------------
-    # Poisson Surface Reconstruction
-    # -----------------------
-    print("[I] Running Poisson surface reconstruction...")
-    mesh, densities = o3d.geometry.TriangleMesh.create_from_point_cloud_poisson(
-        merged, depth=9, width=0, scale=1.1, linear_fit=True
-    )
+        mesh = poisson_reconstruction(pcd)
 
-    densities = np.asarray(densities)
-    density_threshold = np.quantile(densities, 0.075)
-    vertices_to_keep = densities > density_threshold
-    mesh = mesh.select_by_index(np.where(vertices_to_keep)[0])
-    mesh.compute_vertex_normals()
+        mesh_path = os.path.join(out_dir, f"{base_name}_mesh.obj")
+        o3d.io.write_triangle_mesh(mesh_path, mesh)
+        print(f"[I] Saved mesh -> {mesh_path}")
+        output_files.append(mesh_path)
 
-    mesh_path = os.path.join(out_dir, "poisson_mesh.obj")
-    o3d.io.write_triangle_mesh(mesh_path, mesh)
-    print(f"[I] Saved mesh -> {mesh_path}")
-    print("[I] Pipeline complete. Import .obj into Unity via Assets → Import New Asset")
-    return mesh_path
+    print(f"\n[I] Pipeline complete. Processed {len(ply_files)} files. Import .obj files into Unity via Assets → Import New Asset")
+    return output_files
 
 
 # -----------------------
@@ -106,10 +114,10 @@ def run_pipeline(
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="PLY folder -> Poisson mesh -> Unity")
     parser.add_argument("--data",
-                        default=r"C:\Users\tamil\Downloads\wikki_temp\3dgs\Gaussian_splatting\data",
+                        default=r"./data",
                         help="Folder containing .ply files")
     parser.add_argument("--out",
-                        default=r"C:\Users\tamil\Downloads\wikki_temp\3dgs\Gaussian_splatting\output",
+                        default=r"./output",
                         help="Output folder")
     parser.add_argument("--voxel", type=float, default=0.01, help="Voxel downsample size")
     args = parser.parse_args()
